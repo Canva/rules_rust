@@ -19,12 +19,14 @@
 //! ```text
 //! --define=rules_rust_incremental_worker=true
 //! --strategy=Rustc=worker,remote
+//! --strategy=Clippy=worker,remote
 //! ```
 //!
-//! The define gives the `Rustc` actions of the main repository's crates in non-`opt` builds the
-//! `supports-multiplex-workers` and `requires-worker-protocol: json` execution requirements (see
-//! `rustc.bzl`), and nothing else: the action is otherwise the one every other build has, and so
-//! is its remote cache key. Only the actions that miss the cache run here.
+//! The define gives the `Rustc` and `Clippy` actions of the main repository's crates in non-`opt`
+//! builds the `supports-multiplex-workers` and `requires-worker-protocol: json` execution
+//! requirements (see `incremental_worker.bzl`), and nothing else: the action is otherwise the one
+//! every other build has, and so is its remote cache key. Only the actions that miss the cache
+//! run here.
 //!
 //! Bazel splits the action's command line, `process_wrapper <flags> -- rustc @<params>`, into
 //! the worker's startup arguments (everything but the param file, then `--persistent_worker`)
@@ -219,9 +221,9 @@ fn state_dir(current_dir: &Path) -> Option<PathBuf> {
 /// `--out-dir` (`bazel-out/<configuration>/bin/...`), so that the builds of a crate in two
 /// configurations do not invalidate one another, and the driver the file name of the compiler.
 ///
-/// The rules decide which crates come here (`rustc.bzl`). A compile that emits a single object
-/// file (the `cc_common.link` layout), uses LTO or asks for its own incremental directory runs
-/// without state, as rustc could not combine those with it.
+/// The rules decide which crates come here (`incremental_worker.bzl`). A compile that emits a
+/// single object file (the `cc_common.link` layout), uses LTO or asks for its own incremental
+/// directory runs without state, as rustc could not combine those with it.
 fn incremental_dir(state: &Path, startup: &[String], rustc_args: &[String]) -> Option<PathBuf> {
     let codegen = codegen_options(rustc_args);
     if codegen
