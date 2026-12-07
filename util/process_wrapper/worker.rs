@@ -35,6 +35,7 @@
 //! under `bazel-out/_rustc_worker/`, so `bazel clean` resets it.
 
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -161,7 +162,20 @@ impl Worker {
             std::process::id(),
             self.next_params.fetch_add(1, Ordering::Relaxed)
         ));
-        let mut content = rustc_args.join("\n");
+        let incremental = self
+            .state
+            .as_deref()
+            .and_then(|state| incremental_dir(state, &self.startup, rustc_args));
+        let mut args = rustc_args.to_vec();
+        if let Some(state) = self.state.as_deref() {
+            if driver(&self.startup) == Some(OsStr::new("clippy-driver")) {
+                args = clippy_args(state, rustc_args);
+                if let Some(dir) = flag_value(&args, "--out-dir") {
+                    fs::create_dir_all(dir)?;
+                }
+            }
+        }
+        let mut content = args.join("\n");
         content.push('\n');
         fs::write(&params, content)?;
 
@@ -169,11 +183,7 @@ impl Worker {
         command
             .args(&self.startup)
             .arg(format!("@{}", params.display()));
-        if let Some(dir) = self
-            .state
-            .as_deref()
-            .and_then(|state| incremental_dir(state, &self.startup, rustc_args))
-        {
+        if let Some(dir) = incremental {
             command.arg(format!("-Cincremental={}", dir.display()));
         }
         let output = command.output();
@@ -225,12 +235,34 @@ fn incremental_dir(state: &Path, startup: &[String], rustc_args: &[String]) -> O
     }
     let out_dir = flag_value(rustc_args, "--out-dir")?;
     let (configuration, _) = out_dir.strip_prefix("bazel-out/")?.split_once('/')?;
-    let driver = startup
+    Some(
+        state
+            .join("incremental")
+            .join(configuration)
+            .join(driver(startup)?),
+    )
+}
+
+/// The compiler's file name: the startup argument after `--`.
+fn driver(startup: &[String]) -> Option<&OsStr> {
+    startup
         .iter()
         .skip_while(|arg| *arg != "--")
         .nth(1)
-        .and_then(|path| Path::new(path).file_name())?;
-    Some(state.join("incremental").join(configuration).join(driver))
+        .and_then(|path| Path::new(path).file_name())
+}
+
+/// Clippy's arguments with its `--out-dir` moved under `<state>/clippy-out`. Clippy emits the
+/// crate's `.rmeta` and `.d` there, which are not outputs of its action; in the crate's output
+/// directory they would overwrite the `Rustc` action's, as the worker does not sandbox.
+fn clippy_args(state: &Path, rustc_args: &[String]) -> Vec<String> {
+    rustc_args
+        .iter()
+        .map(|arg| match arg.strip_prefix("--out-dir=") {
+            Some(dir) => format!("--out-dir={}", state.join("clippy-out").join(dir).display()),
+            None => arg.clone(),
+        })
+        .collect()
 }
 
 /// The value of `<flag>=<value>` or `<flag> <value>`; the last one wins.
@@ -397,6 +429,23 @@ mod test {
         assert_eq!(dir(&[out_dir, "--emit=dep-info,obj=x.o"]), None);
         assert_eq!(dir(&[out_dir, "-C", "incremental=/x"]), None);
         assert_eq!(dir(&["--out-dir=/tmp/foo"]), None);
+    }
+
+    #[test]
+    fn clippy_out_dir_is_the_worker_s() {
+        assert_eq!(
+            clippy_args(
+                Path::new("/s"),
+                &owned(&[
+                    "--out-dir=bazel-out/k8-fastbuild/bin/foo",
+                    "--emit=metadata"
+                ])
+            ),
+            owned(&[
+                "--out-dir=/s/clippy-out/bazel-out/k8-fastbuild/bin/foo",
+                "--emit=metadata"
+            ])
+        );
     }
 
     #[test]
