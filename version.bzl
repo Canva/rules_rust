@@ -1,3 +1,3 @@
 """The version of rules_rust."""
 
-VERSION = "0.75.0+canva.2"
+VERSION = "0.75.0+canva.3"
