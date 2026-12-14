@@ -44,6 +44,7 @@ load(
     "find_cc_toolchain",
     "find_toolchain",
 )
+load("//rust/private:incremental_worker.bzl", "incremental_worker_requirements")
 load("//rust/settings:incompatible.bzl", "IncompatibleFlagInfo")
 
 ClippyFlagsInfo = provider(
@@ -242,7 +243,7 @@ def rust_clippy_action(ctx, clippy_executable, process_wrapper, crate_info, conf
         mnemonic = "Clippy",
         progress_message = "Clippy %{label}",
         toolchain = "@rules_rust//rust:toolchain_type",
-        execution_requirements = {"supports-path-mapping": ""} if args.supports_path_mapping else None,
+        execution_requirements = ({"supports-path-mapping": ""} if args.supports_path_mapping else {}) | incremental_worker_requirements(ctx),
     )
 
 def _clippy_aspect_impl(target, ctx):
