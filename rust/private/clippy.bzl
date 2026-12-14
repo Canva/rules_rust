@@ -258,16 +258,31 @@ def _clippy_aspect_impl(target, ctx):
 
     toolchain = find_toolchain(ctx)
 
+    output_diagnostics = (
+        ctx.attr.clippy_output_diagnostics or
+        ctx.attr._clippy_output_diagnostics[ClippyOutputDiagnosticsInfo].output_diagnostics
+    )
+
+    # One build can apply this aspect to a target both with and without the
+    # `clippy_output_diagnostics` parameter, for example from the command line and from a rule
+    # attribute. The two clippy actions differ, so their outputs need different names. The names
+    # keep their `.clippy.ok` / `.clippy.out` endings, which the lint test runner reads.
+    output_prefix = ctx.label.name + (".diagnostics.clippy" if output_diagnostics else ".clippy")
+
     # For remote execution purposes, the clippy_out file must be a sibling of crate_info.output
     # or rustc may fail to create intermediate output files because the directory does not exist.
     if ctx.attr._capture_output[CaptureClippyOutputInfo].capture_output:
-        clippy_out = ctx.actions.declare_file(ctx.label.name + ".clippy.out", sibling = crate_info.output)
+        clippy_out = ctx.actions.declare_file(output_prefix + ".out", sibling = crate_info.output)
         clippy_success_marker = None
     else:
         # A marker file indicating clippy has executed successfully.
         # This file is necessary because "ctx.actions.run" mandates an output.
-        clippy_success_marker = ctx.actions.declare_file(ctx.label.name + ".clippy.ok", sibling = crate_info.output)
+        clippy_success_marker = ctx.actions.declare_file(output_prefix + ".ok", sibling = crate_info.output)
         clippy_out = None
+
+    clippy_diagnostics = None
+    if output_diagnostics:
+        clippy_diagnostics = ctx.actions.declare_file(ctx.label.name + ".clippy.diagnostics", sibling = crate_info.output)
 
     use_clippy_error_format = ctx.attr._incompatible_change_clippy_error_format[IncompatibleFlagInfo].enabled
     error_format = get_error_format(
@@ -279,10 +294,6 @@ def _clippy_aspect_impl(target, ctx):
 
     if hasattr(ctx.attr, "_clippy_flag"):
         clippy_flags = clippy_flags + ctx.attr._clippy_flag[ClippyFlagsInfo].clippy_flags
-
-    clippy_diagnostics = None
-    if ctx.attr._clippy_output_diagnostics[ClippyOutputDiagnosticsInfo].output_diagnostics:
-        clippy_diagnostics = ctx.actions.declare_file(ctx.label.name + ".clippy.diagnostics", sibling = crate_info.output)
 
     # Run clippy using the extracted function
     rust_clippy_action(
@@ -309,13 +320,27 @@ def _clippy_aspect_impl(target, ctx):
         ClippyInfo(output = depset([clippy_out])),
     ]
 
+# `rust_clippy_aspect`'s parameters. A rule that attaches the aspect to an attribute must declare
+# them too: Bazel takes a rule-attached aspect's parameter values from the rule's attributes.
+CLIPPY_ASPECT_PARAMETERS = {
+    "clippy_output_diagnostics": attr.bool(
+        doc = (
+            "Aspect parameter with the effect of the `clippy_output_diagnostics` build setting: " +
+            "`--aspects_parameters=clippy_output_diagnostics=true`. Either one turns " +
+            "diagnostics on. A build setting is part of the configuration, so changing it " +
+            "discards Bazel's analysis cache; changing an aspect parameter re-runs only the aspect."
+        ),
+        default = False,
+    ),
+}
+
 # Example: Run the clippy checker on all targets in the codebase.
 #   bazel build --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect \
 #               --output_groups=clippy_checks \
 #               //...
 rust_clippy_aspect = aspect(
     fragments = ["cpp"],
-    attrs = {
+    attrs = CLIPPY_ASPECT_PARAMETERS | {
         "_capture_output": attr.label(
             doc = "Value of the `capture_clippy_output` build setting",
             default = Label("//rust/settings:capture_clippy_output"),
@@ -410,7 +435,7 @@ def _rust_clippy_rule_impl(ctx):
 
 rust_clippy = rule(
     implementation = _rust_clippy_rule_impl,
-    attrs = {
+    attrs = CLIPPY_ASPECT_PARAMETERS | {
         "deps": attr.label_list(
             doc = "Rust targets to run clippy on.",
             providers = [
@@ -491,7 +516,7 @@ _rust_clippy_test_aspect = aspect(
 
 rust_clippy_test = rule(
     implementation = _rust_clippy_test_impl,
-    attrs = dict(LINT_TEST_COMMON_ATTRS, **{
+    attrs = LINT_TEST_COMMON_ATTRS | CLIPPY_ASPECT_PARAMETERS | {
         "targets": attr.label_list(
             doc = "Rust targets to run clippy on.",
             providers = [
@@ -501,7 +526,7 @@ rust_clippy_test = rule(
             aspects = [_rust_clippy_test_aspect],
             cfg = platform_transition,
         ),
-    }),
+    },
     test = True,
     doc = """\
 A test rule that runs `clippy` over a set of Rust targets.

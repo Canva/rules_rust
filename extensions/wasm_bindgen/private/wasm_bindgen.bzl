@@ -154,6 +154,9 @@ WASM_BINDGEN_ATTR = {
     "bindgen_flags": attr.string_list(
         doc = "Flags to pass directly to the wasm-bindgen executable. See https://github.com/rustwasm/wasm-bindgen/ for details.",
     ),
+    # `rust_clippy_aspect`'s parameter: Bazel takes a rule-attached aspect's parameters from the
+    # rule's attributes.
+    "clippy_output_diagnostics": attr.bool(default = False),
     "out_name": attr.string(
         doc = "Set a custom output filename (Without extension. Defaults to target name).",
     ),

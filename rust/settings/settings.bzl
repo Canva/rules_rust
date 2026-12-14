@@ -418,6 +418,11 @@ def clippy_output_diagnostics():
     If this flag is true, rules_rust will save clippy json output (suitable for consumption
     by rust-analyzer) in a file, available from the `clippy_output` output group. This is the
     clippy equivalent of `rustc_output_diagnostics`.
+
+    `rust_clippy_aspect` also takes it as an aspect parameter,
+    `--aspects_parameters=clippy_output_diagnostics=true`. Changing a build setting discards
+    Bazel's analysis cache; changing an aspect parameter re-runs only the aspect, so prefer the
+    parameter when switching diagnostics on and off between builds.
     """
     _clippy_output_diagnostics(
         name = "clippy_output_diagnostics",
